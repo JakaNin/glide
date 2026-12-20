@@ -9,11 +9,11 @@ import GlideCore
         defer { store.removePersistentDomain(forName: domain) }
         let s = AppSettings(defaults: store)
         XCTAssertFalse(s.correction.enabled)
-        XCTAssertEqual(s.correction.model, "haiku")
+        XCTAssertEqual(s.correction.model, "")
         XCTAssertFalse(s.correction.includeApple)
         XCTAssertFalse(s.correction.includeApp)
         s.customInstructions = "Use keyboard"
-        s.correction.aliases = "フラッグ → Slack"
+        s.correction.aliases = "fig ma → Figma"
         s.correction.instructions = "Prefer product names"
         s.correction.model = "opus"
         s.correction.select(ModelPreset.opencode.id)
@@ -36,12 +36,23 @@ import GlideCore
         XCTAssertEqual(copy.correction.providerID, ModelPreset.opencode.id)
     }
 
+    func testEnablingReviewAloneDoesNotChooseACloudProvider() {
+        var options = CorrectionSettings()
+        options.enabled = true
+        options.aliases = "fig ma -> Figma"
+        XCTAssertEqual(options.providerID, "")
+        XCTAssertNil(options.request("Open fig ma", apple: "Open fig ma", app: nil))
+        options.select("claude")
+        XCTAssertNotNil(options.request("Open fig ma", apple: "Open fig ma", app: nil))
+    }
+
     func testFrontmostAppLookupIsOptIn() async throws {
         var options = CorrectionSettings()
-        options.aliases = "スラック → Slack"
+        options.select("claude")
+        options.aliases = "slack app → Slack"
         var reads = 0
         func current() -> String? { reads += 1; return "Finder" }
-        let phrase = "スラック開いて"
+        let phrase = "Open slack app"
         let original = try XCTUnwrap(options.request(phrase, apple: phrase, app: current()))
         XCTAssertEqual(reads, 0)
         XCTAssertFalse(original.input.contains("Finder"))

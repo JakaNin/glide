@@ -17,14 +17,16 @@ struct CorrectionSection: View {
             Toggle("Check app names with a separate model", isOn: $settings.correction.enabled)
             if settings.correction.enabled {
                 providerRows
-                promptRows
-                testRows
+                if !options.providerID.isEmpty {
+                    promptRows
+                    testRows
+                }
             }
         } header: {
             Text("App names in voice commands")
         } footer: {
             if settings.correction.enabled {
-                Text("For matches only, this model receives both spellings, review instructions and any context selected above. It gets no audio, screenshots or chat history. Provider charges may apply. If review fails, Glide uses the original words.")
+                Text("For each match or test, the provider receives both phrases, review instructions and any context selected above. No audio, screenshots or chat history. Charges may apply. If review fails, Glide uses the original words.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -39,18 +41,19 @@ struct CorrectionSection: View {
 
     @ViewBuilder private var providerRows: some View {
         Picker("Provider", selection: Binding(get: { options.providerID }, set: { settings.correction.select($0) })) {
+            if options.providerID.isEmpty { Text("Choose a provider").tag("") }
             Text("Claude Code (subscription)").tag(AppSettings.claudeProviderID)
             Divider()
             ForEach(ModelPreset.all) { Text($0.title).tag($0.id) }
         }
         if let preset = options.preset {
             if preset.backend != .openCode {
-                Text("The API key and server address are shared with the main provider settings.")
+                Text("Set up the key and server address for this provider in AI provider. Both models use those settings.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             UIProviderSetup(preset: preset, settings: settings, keys: keys, state: provider, correction: true)
                 .id(preset.id)
-        } else {
+        } else if options.providerID == AppSettings.claudeProviderID {
             Picker("Model", selection: $settings.correction.model) {
                 ForEach(ModelChoice.claude) { Text($0.id.capitalized).tag($0.id) }
             }
@@ -63,7 +66,7 @@ struct CorrectionSection: View {
             TextEditor(text: $settings.correction.aliases)
                 .font(.body).frame(minHeight: 56).padding(4)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.secondary.opacity(0.3)))
-            Text("One pair per line, for example fig ma → Figma or フラッグ → Slack. Only direct English and Japanese launch requests are checked.")
+            Text("Enter one pair per line, for example fig ma → Figma. Only direct English and Japanese launch requests are checked.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         TextField("Review instructions", text: $settings.correction.instructions,

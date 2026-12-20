@@ -39,6 +39,15 @@ final class VoiceCorrectionTests: XCTestCase {
         XCTAssertNil(VoiceCorrection(text: "フラッグ開いて", apple: "メールを開いて", aliases: aliases))
     }
 
+    func testAliasCannotConvertAnAppLaunchToAShortcutOrAnotherInstruction() {
+        for pair in ["flag -> new tab", "flag -> Slack and send", "flag -> up Mail", "flag -> Slack please"] {
+            XCTAssertNil(VoiceCorrection(text: "Open flag", apple: "Open flag", aliases: pair), pair)
+        }
+        XCTAssertNil(VoiceCorrection(text: "Open new tab", apple: "Open new tab", aliases: "new tab -> Mail"))
+        XCTAssertNil(VoiceCorrection(text: "Open Slack and send", apple: "Open Slack and send",
+                                     aliases: "Slack and send -> Slack"))
+    }
+
     func testContextIsOptInAndOnlyTheMatchingPairIsSent() throws {
         let raw = "フラッグ開いて"
         let other = "スラック開いて"

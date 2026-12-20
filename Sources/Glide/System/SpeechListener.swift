@@ -395,11 +395,6 @@ final class SpeechListener: SpeechListening {
     /// Sends a committed utterance: with Apple's text at once, or after asking the on-device model
     /// (at most `FinalTranscriptDecision.deadline`). Keeps the order utterances were spoken in.
     private func deliver(appleText: String, audio: [Float]?, language: String?) {
-        if hasPendingDelivery, settings.correction.enabled,
-           appleText.range(of: #"^\s*(?:待って|止めて|やめて|中止して|ストップ|キャンセル|stop|cancel)[。！!、\s]*$"#,
-                           options: [.regularExpression, .caseInsensitive]) != nil {
-            cancelPendingDeliveries()
-        }
         guard let language else {
             if deliveryTail == nil && !settings.correction.enabled {
                 emitUtterance(appleText)
@@ -428,9 +423,16 @@ final class SpeechListener: SpeechListening {
 
     /// Works out an utterance's text (which may wait for the model) and sends it after every earlier one.
     func enqueueDelivery(apple: String, _ text: @escaping @MainActor () async -> String) {
+        if hasPendingDelivery, settings.correction.enabled,
+           apple.range(of: #"^\s*(?:待って|止めて|やめて|中止して|ストップ|キャンセル|stop|cancel)[.。！!、\s]*$"#,
+                           options: [.regularExpression, .caseInsensitive]) != nil {
+            cancelPendingDeliveries()
+        }
         let previous = deliveryTail
         let id = UUID()
         let options = settings.correction
+        let endpoints = settings.providerBaseURLs
+        let claudePath = settings.claudePath
         let task = Task { @MainActor [weak self] in
             defer { self?.deliveries[id] = nil }
             guard !Task.isCancelled else { return }
@@ -439,6 +441,7 @@ final class SpeechListener: SpeechListening {
             guard !Task.isCancelled, let self else { return }
             var output = final
             if options.enabled, settings.correction == options,
+               settings.providerBaseURLs == endpoints, settings.claudePath == claudePath,
                let choice = options.request(final, apple: apple, app: NSWorkspace.shared.frontmostApplication?.localizedName) {
                 if lastDeliveredPartial.isEmpty { onPartial?("Checking app name with \(options.label)…") }
                 let picked = await review(choice)

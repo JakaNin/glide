@@ -98,7 +98,9 @@ struct UIProviderSetup: View {
     private var showsKeyField: Bool { !preset.isLocal || requiresKey || hasKey }
 
     var body: some View {
-        Group {
+        if correction {
+            modelRows
+        } else {
             if !preset.setupNote.isEmpty {
                 Text(preset.setupNote)
                     .font(.system(size: 11.5))
@@ -108,8 +110,8 @@ struct UIProviderSetup: View {
             if preset.allowsCustomBaseURL { baseURLRow }
             if showsKeyField { keyRow }
             modelRows
-            if !compact && !correction { imageRow }
-            if !correction { testRow }
+            if !compact { imageRow }
+            testRow
         }
     }
 
@@ -130,9 +132,7 @@ struct UIProviderSetup: View {
                     // Buttons don't take focus on macOS: save every valid edit, so "Test connection",
                     // "Refresh models" and the agent use what the field shows (the settings observer debounces).
                     .onChange(of: state.baseURLDraft) { _, _ in commitBaseURL() }
-                    .onChange(of: settings.providerBaseURLs[preset.id]) { _, value in
-                        if state.presetID == preset.id && !baseURLFocused { state.baseURLDraft = value ?? "" }
-                    }
+                    .onDisappear(perform: commitBaseURL)
             }
             if let problem = baseURLProblem {
                 Text(problem).font(.system(size: 11)).foregroundStyle(.red)
@@ -234,7 +234,7 @@ struct UIProviderSetup: View {
         guard !state.saveFailed else { return }
         state.keyDraft = ""
         // Check the new key right away, when there is a model to try it with.
-        if !correction, !currentModel.isEmpty, !settings.needsBaseURL(preset) { runTest() }
+        if !currentModel.isEmpty, !settings.needsBaseURL(preset) { runTest() }
     }
 
     // MARK: Model
@@ -326,19 +326,19 @@ struct UIProviderSetup: View {
     }
 
     private func refreshModels() {
-        commitBaseURL()
+        if !correction { commitBaseURL() }
         let config = settings.apiModelConfig(for: ModelChoice.apiID(preset: preset, model: currentModel),
                                              apiKey: keys.key(for: preset.id))
         guard let config else { return }
         state.refreshModels(config, modelsURL: preset.modelsURL) { names in
             // A local server with no model chosen yet: take the first one it serves.
-            if currentModel.isEmpty, let first = names.first { selectModel(first) }
+            if !correction, currentModel.isEmpty, let first = names.first { selectModel(first) }
         }
     }
 
     /// Local servers are free and fast to ask, so their list loads as soon as they are shown.
     private func autoRefreshIfLocal() {
-        guard preset.isLocal, state.fetchedModels.isEmpty, !state.refreshing, state.listError == nil else { return }
+        guard !correction, preset.isLocal, state.fetchedModels.isEmpty, !state.refreshing, state.listError == nil else { return }
         refreshModels()
     }
 

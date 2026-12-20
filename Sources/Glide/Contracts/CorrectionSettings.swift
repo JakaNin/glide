@@ -5,7 +5,8 @@ import GlideCore
 struct CorrectionSettings: Codable, Equatable {
     var enabled = false
     var aliases = ""
-    var model = "haiku" {
+    // An opt-in must not silently choose a remote model for a local-only user.
+    var model = "" {
         didSet { last[providerID] = model }
     }
     private var last: [String: String] = [:]
@@ -14,7 +15,7 @@ struct CorrectionSettings: Codable, Equatable {
     var includeApp = false
 
     var preset: ModelPreset? { ModelChoice.apiPreset(for: model) }
-    var providerID: String { preset?.id ?? "claude" }
+    var providerID: String { model.isEmpty ? "" : (preset?.id ?? "claude") }
     var label: String { preset.map { ModelChoice.shortName(model: ModelChoice.apiModel(for: model), preset: $0) } ?? model.capitalized }
 
     mutating func select(_ id: String) {
@@ -27,8 +28,9 @@ struct CorrectionSettings: Codable, Equatable {
     }
 
     func request(_ text: String, apple: String, app: @autoclosure () -> String?) -> VoiceCorrection? {
-        VoiceCorrection(text: text, apple: apple, aliases: aliases, instructions: instructions, includeApple: includeApple,
-                        appName: includeApp ? app() : nil)
+        guard !model.isEmpty else { return nil }
+        return VoiceCorrection(text: text, apple: apple, aliases: aliases, instructions: instructions,
+                               includeApple: includeApple, appName: includeApp ? app() : nil)
     }
 
     @MainActor func review(_ choice: VoiceCorrection, settings: AppSettings) async -> String? {

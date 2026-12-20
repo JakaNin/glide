@@ -31,20 +31,25 @@ public struct VoiceCorrection: Sendable {
         return nil
     }
 
-    /// Ignore ambiguous entries instead of choosing the first matching line. Reject syntax
-    /// that would turn a launch into a URL, path or command sequence.
+    /// Reuse Glide's launch grammar. For example, "open new tab" is a shortcut and
+    /// "open up Mail" targets "Mail". Neither is a literal launch of the supplied name.
+    private static func isAppName(_ name: String) -> Bool {
+        guard name.first?.isLetter == true, !name.contains("."),
+              case .open(let target)? = InstantCommands.actions(for: "open " + name)?.first else { return false }
+        return target == name
+    }
+
+    /// Conflicting entries are ambiguous. Never choose one based on line order.
     static func spelling(for heard: String, in aliases: String) -> String? {
         let names = aliases.split(whereSeparator: \.isNewline).compactMap { line -> String? in
             let parts = line.replacingOccurrences(of: "->", with: "→").components(separatedBy: "→")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2, parts[0].caseInsensitiveCompare(heard) == .orderedSame,
-                  parts[1].count <= 64, parts[1].first?.isLetter == true,
-                  parts[1].range(of: #"\A[\p{L}\p{M}\p{N}+-]+(?: [\p{L}\p{M}\p{N}+-]+){0,2}\z"#,
-                                 options: .regularExpression) != nil else { return nil }
+            guard parts.count == 2, parts[0].caseInsensitiveCompare(heard) == .orderedSame else { return nil }
             return parts[1]
         }
         let unique = Set(names)
-        return unique.count == 1 ? unique.first : nil
+        guard unique.count == 1, let name = unique.first, isAppName(heard), isAppName(name) else { return nil }
+        return name
     }
 
     public init?(text: String, apple: String, aliases: String, instructions: String = "",
@@ -67,7 +72,9 @@ public struct VoiceCorrection: Sendable {
         }
         fields["frontApp"] = appName()
         if !instructions.isEmpty { fields["instructions"] = instructions }
-        guard let data = try? JSONEncoder().encode(fields) else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(fields) else { return nil }
         input = String(decoding: data, as: UTF8.self)
     }
 

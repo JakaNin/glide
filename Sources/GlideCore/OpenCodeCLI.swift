@@ -231,6 +231,7 @@ final class OpenCodeServerProcess: @unchecked Sendable {
     }
 
     static func launch(executable: String, agentPrompt: String, standalone: Bool = false, onExit: @escaping @Sendable (String) -> Void) async throws -> OpenCodeServerProcess {
+        try Task.checkCancellation()
         // A connection test or spelling review must never reap the live agent's server.
         let support = standalone
             ? FileManager.default.temporaryDirectory.appendingPathComponent("glide-review-" + UUID().uuidString)
@@ -271,6 +272,11 @@ final class OpenCodeServerProcess: @unchecked Sendable {
         let url: URL = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 found.withLock { $0 = continuation }
+                guard !Task.isCancelled else {
+                    if standalone { try? FileManager.default.removeItem(at: support) }
+                    resume(.failure(CancellationError()))
+                    return
+                }
                 process.terminationHandler = { proc in
                     if standalone { try? FileManager.default.removeItem(at: support) }
                     let detail = tail.withLock { $0 }
@@ -311,6 +317,7 @@ final class OpenCodeServerProcess: @unchecked Sendable {
         } onCancel: {
             resume(.failure(CancellationError()))
         }
+        try Task.checkCancellation()
         let server = OpenCodeServerProcess(url: url, password: password, agentPrompt: agentPrompt, process: process, pidFile: pidFile)
         launched = true
         return server

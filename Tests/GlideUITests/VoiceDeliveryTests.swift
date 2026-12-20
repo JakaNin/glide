@@ -11,7 +11,8 @@ final class VoiceDeliveryTests: XCTestCase {
         let settings = AppSettings(defaults: defaults)
         XCTAssertFalse(settings.correction.enabled)
         settings.correction.enabled = enabled
-        settings.correction.aliases = "スラック → Slack\nフラッグ → Slack"
+        settings.correction.select("claude")
+        settings.correction.aliases = "fig ma → Figma"
         XCTAssertEqual(AppSettings(defaults: defaults).correction.enabled, enabled)
         return SpeechListener(settings: settings, voiceModel: VoiceModelStore.shared, review: review)
     }
@@ -27,10 +28,10 @@ final class VoiceDeliveryTests: XCTestCase {
                 return choice.candidate
             }
             speech.onUtterance = { output.append($0); done.fulfill() }
-            speech.enqueueDelivery(apple: "スラック開いて") { "フラッグ開いて" }
-            speech.enqueueDelivery(apple: "次へ") { "次へ" }
+            speech.enqueueDelivery(apple: "Open Figma") { "Open fig ma" }
+            speech.enqueueDelivery(apple: "Next") { "Next" }
             await fulfillment(of: [done], timeout: 2)
-            XCTAssertEqual(output, [active ? "Slack開いて" : "フラッグ開いて", "次へ"])
+            XCTAssertEqual(output, [active ? "Open Figma" : "Open fig ma", "Next"])
         }
     }
 
@@ -38,10 +39,22 @@ final class VoiceDeliveryTests: XCTestCase {
         let speech = try listener(true) { _ in nil }
         let done = expectation(description: "original")
         speech.onUtterance = { text in
-            XCTAssertEqual(text, "フラッグ開いて")
+            XCTAssertEqual(text, "Open fig ma")
             done.fulfill()
         }
-        speech.enqueueDelivery(apple: "スラック開いて") { "フラッグ開いて" }
+        speech.enqueueDelivery(apple: "Open Figma") { "Open fig ma" }
+        await fulfillment(of: [done], timeout: 2)
+    }
+
+    func testSpokenStopWithPunctuationBypassesAPendingReview() async throws {
+        let speech = try listener(true) { _ in XCTFail("Cancelled command reached review"); return nil }
+        let done = expectation(description: "stop")
+        speech.onUtterance = { text in
+            XCTAssertEqual(text, "Stop.")
+            done.fulfill()
+        }
+        speech.enqueueDelivery(apple: "Open fig ma") { "Open fig ma" }
+        speech.enqueueDelivery(apple: "Stop.") { "Stop." }
         await fulfillment(of: [done], timeout: 2)
     }
 
@@ -55,8 +68,8 @@ final class VoiceDeliveryTests: XCTestCase {
             return choice.candidate
         }
         speech.onUtterance = { _ in XCTFail("Stopped task was delivered") }
-        speech.enqueueDelivery(apple: "フラッグ開いて") { "フラッグ開いて" }
-        speech.enqueueDelivery(apple: "次へ") { "次へ" }
+        speech.enqueueDelivery(apple: "Open fig ma") { "Open fig ma" }
+        speech.enqueueDelivery(apple: "Next") { "Next" }
         await fulfillment(of: [started], timeout: 2)
         speech.cancelPendingDeliveries()
         wait?.resume()

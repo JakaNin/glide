@@ -209,13 +209,13 @@ Drawings accept a color name or hex value at the end: `circle #4 "here" red`.
 
 ### Reviewing app names
 
-When speech recognition keeps getting an app name wrong, enable **Settings → App names in voice commands** and choose a review model. It can be different from the one that controls your Mac. This feature is off by default.
+When speech recognition keeps getting an app name wrong, enable **Settings → App names in voice commands** and choose a provider and model for review. It can be different from the one that controls your Mac. This feature is off by default.
 
-1. In **App names**, enter one spelling pair per line, such as `fig ma → Figma` or `フラッグ → Slack`. The left side is what Glide heard.
-2. Try `Open fig ma` or `フラッグ開いて` in **Sample phrase**. Expand **Preview what will be sent** to inspect the prompt.
+1. In **App names**, enter one spelling pair per line, such as `fig ma → Figma` or `slack app → Slack`. The left side is what Glide heard.
+2. Try `Open fig ma` in **Sample phrase**. Expand **Preview what will be sent** to inspect the prompt.
 3. Click **Test without opening**. The model can choose the original phrase or the suggested spelling. The test never runs a command.
 
-Glide checks only direct English and Japanese app launch requests with a matching pair. It leaves typed input alone. If the model times out or returns an invalid choice, the original transcript goes through as usual.
+Glide checks only direct English and Japanese app launch requests with a matching pair. It leaves typed input alone. Review can delay the command and any speech queued behind it. If the review session times out after 12 seconds or returns an invalid choice, Glide uses the original transcript. Stop discards pending commands.
 
 ![App name settings with two example spelling pairs and both optional context switches off](docs/voice-app-names.png)
 

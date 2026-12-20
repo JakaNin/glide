@@ -128,7 +128,7 @@ private struct SettingsView: View {
     private var form: some View {
         Form {
             providerSection
-            if settings.apiPreset == nil || (settings.correction.enabled && settings.correction.preset == nil) { claudeSection }
+            if settings.apiPreset == nil || (settings.correction.enabled && settings.correction.providerID == AppSettings.claudeProviderID) { claudeSection }
             behaviorSection
             voiceSection
             CorrectionSection(settings: settings)
