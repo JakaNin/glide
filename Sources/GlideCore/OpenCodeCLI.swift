@@ -230,13 +230,16 @@ final class OpenCodeServerProcess: @unchecked Sendable {
         "Basic " + Data("opencode:\(password)".utf8).base64EncodedString()
     }
 
-    static func launch(executable: String, agentPrompt: String, onExit: @escaping @Sendable (String) -> Void) async throws -> OpenCodeServerProcess {
-        let support = OpenCodeCLI.supportDirectory()
+    static func launch(executable: String, agentPrompt: String, standalone: Bool = false, onExit: @escaping @Sendable (String) -> Void) async throws -> OpenCodeServerProcess {
+        // A connection test or spelling review must never reap the live agent's server.
+        let support = standalone
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("glide-review-" + UUID().uuidString)
+            : OpenCodeCLI.supportDirectory()
         let workDir = support.appendingPathComponent("workdir", isDirectory: true)
         let configHome = support.appendingPathComponent("config", isDirectory: true)
         let pidFile = support.appendingPathComponent("server.pid")
         for dir in [workDir, configHome] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
-        stopLeftover(pidFile: pidFile)
+        if !standalone { stopLeftover(pidFile: pidFile) }
 
         let password = OpenCodeCLI.randomPassword()
         let process = Process()
@@ -261,10 +264,15 @@ final class OpenCodeServerProcess: @unchecked Sendable {
             }
         }
 
+        var launched = false
+        defer {
+            if !launched && process.isRunning { process.terminate() }
+        }
         let url: URL = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 found.withLock { $0 = continuation }
                 process.terminationHandler = { proc in
+                    if standalone { try? FileManager.default.removeItem(at: support) }
                     let detail = tail.withLock { $0 }
                     resume(.failure(OpenCodeError.launchFailed(lastLine(of: detail))))
                     onExit(detail)
@@ -291,6 +299,7 @@ final class OpenCodeServerProcess: @unchecked Sendable {
                 do {
                     try process.run()
                 } catch {
+                    if standalone { try? FileManager.default.removeItem(at: support) }
                     resume(.failure(OpenCodeError.launchFailed(error.localizedDescription)))
                     return
                 }
@@ -303,6 +312,7 @@ final class OpenCodeServerProcess: @unchecked Sendable {
             resume(.failure(CancellationError()))
         }
         let server = OpenCodeServerProcess(url: url, password: password, agentPrompt: agentPrompt, process: process, pidFile: pidFile)
+        launched = true
         return server
     }
 

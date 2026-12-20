@@ -81,11 +81,13 @@ struct UIProviderSetup: View {
     @ObservedObject var keys: APIKeyStore
     @ObservedObject var state: UIProviderSetupState
     var compact = false
+    var correction = false
 
     @FocusState private var baseURLFocused: Bool
 
     private var currentModel: String {
-        settings.apiPreset?.id == preset.id ? ModelChoice.apiModel(for: settings.model) : settings.lastModel(for: preset)
+        if correction { return ModelChoice.apiModel(for: settings.correction.model) }
+        return settings.apiPreset?.id == preset.id ? ModelChoice.apiModel(for: settings.model) : settings.lastModel(for: preset)
     }
 
     private var hasKey: Bool { keys.hasKey(for: preset.id) }
@@ -106,8 +108,8 @@ struct UIProviderSetup: View {
             if preset.allowsCustomBaseURL { baseURLRow }
             if showsKeyField { keyRow }
             modelRows
-            if !compact { imageRow }
-            testRow
+            if !compact && !correction { imageRow }
+            if !correction { testRow }
         }
     }
 
@@ -128,7 +130,9 @@ struct UIProviderSetup: View {
                     // Buttons don't take focus on macOS: save every valid edit, so "Test connection",
                     // "Refresh models" and the agent use what the field shows (the settings observer debounces).
                     .onChange(of: state.baseURLDraft) { _, _ in commitBaseURL() }
-                    .onDisappear(perform: commitBaseURL)
+                    .onChange(of: settings.providerBaseURLs[preset.id]) { _, value in
+                        if state.presetID == preset.id && !baseURLFocused { state.baseURLDraft = value ?? "" }
+                    }
             }
             if let problem = baseURLProblem {
                 Text(problem).font(.system(size: 11)).foregroundStyle(.red)
@@ -230,7 +234,7 @@ struct UIProviderSetup: View {
         guard !state.saveFailed else { return }
         state.keyDraft = ""
         // Check the new key right away, when there is a model to try it with.
-        if !currentModel.isEmpty, !settings.needsBaseURL(preset) { runTest() }
+        if !correction, !currentModel.isEmpty, !settings.needsBaseURL(preset) { runTest() }
     }
 
     // MARK: Model
@@ -306,7 +310,8 @@ struct UIProviderSetup: View {
     private func selectModel(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        settings.model = ModelChoice.apiID(preset: preset, model: trimmed)
+        let id = ModelChoice.apiID(preset: preset, model: trimmed)
+        if correction { settings.correction.model = id } else { settings.model = id }
         state.clearTestResult()
     }
 

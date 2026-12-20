@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import GlideCore
@@ -111,11 +112,24 @@ final class SpeechListener: SpeechListening {
 
     /// The newest committed utterance still waiting for the on-device model; later ones wait for it.
     private var deliveryTail: Task<Void, Never>?
+    private var deliveries: [UUID: Task<Void, Never>] = [:]
+    var hasPendingDelivery: Bool { !deliveries.isEmpty }
+
+    func cancelPendingDeliveries() {
+        for task in deliveries.values { task.cancel() }
+        deliveries.removeAll()
+        deliveryTail = nil
+        onPartial?(isListening ? lastDeliveredPartial : "")
+    }
+
+    private let review: @MainActor (VoiceCorrection) async -> String?
 
     private var commitTimer: Task<Void, Never>?
     private var engineRestartTimer: Task<Void, Never>?
 
-    init(settings: AppSettings, voiceModel: VoiceModelStore) {
+    init(settings: AppSettings, voiceModel: VoiceModelStore,
+         review: (@MainActor (VoiceCorrection) async -> String?)? = nil) {
+        self.review = review ?? { await settings.correction.review($0, settings: settings) }
         self.settings = settings
         self.voiceModel = voiceModel
     }
@@ -179,6 +193,11 @@ final class SpeechListener: SpeechListening {
     }
 
     func stop() {
+        cancelPendingDeliveries()
+        stopCapture()
+    }
+
+    private func stopCapture() {
         startToken &+= 1
         guard isListening else { return }
         isListening = false
@@ -210,7 +229,7 @@ final class SpeechListener: SpeechListening {
         let pending = isListening ? uncommittedText : ""
         let audio = isListening && !pending.isEmpty ? recorder?.takeUtterance() : nil
         let language = modelLanguage
-        stop()
+        stopCapture()
         if !pending.isEmpty { deliver(appleText: pending, audio: audio, language: language) }
     }
 
@@ -376,18 +395,23 @@ final class SpeechListener: SpeechListening {
     /// Sends a committed utterance: with Apple's text at once, or after asking the on-device model
     /// (at most `FinalTranscriptDecision.deadline`). Keeps the order utterances were spoken in.
     private func deliver(appleText: String, audio: [Float]?, language: String?) {
+        if hasPendingDelivery, settings.correction.enabled,
+           appleText.range(of: #"^\s*(?:待って|止めて|やめて|中止して|ストップ|キャンセル|stop|cancel)[。！!、\s]*$"#,
+                           options: [.regularExpression, .caseInsensitive]) != nil {
+            cancelPendingDeliveries()
+        }
         guard let language else {
-            if deliveryTail == nil {
-                emitUtterance(appleText) // Nothing pending: send synchronously, as before.
+            if deliveryTail == nil && !settings.correction.enabled {
+                emitUtterance(appleText)
             } else {
-                enqueueDelivery { appleText }
+                enqueueDelivery(apple: appleText) { appleText }
             }
             return
         }
         let seconds = Double(audio?.count ?? 0) / Double(UtteranceRecorder.sampleRate)
         let voiceModel = self.voiceModel
         let log = self.log
-        enqueueDelivery {
+        enqueueDelivery(apple: appleText) {
             let outcome: ModelTranscriptOutcome
             if let audio {
                 outcome = await voiceModel.transcribe(audio, language: language)
@@ -403,13 +427,27 @@ final class SpeechListener: SpeechListening {
     }
 
     /// Works out an utterance's text (which may wait for the model) and sends it after every earlier one.
-    private func enqueueDelivery(_ text: @escaping @MainActor () async -> String) {
+    func enqueueDelivery(apple: String, _ text: @escaping @MainActor () async -> String) {
         let previous = deliveryTail
+        let id = UUID()
+        let options = settings.correction
         let task = Task { @MainActor [weak self] in
+            defer { self?.deliveries[id] = nil }
+            guard !Task.isCancelled else { return }
             let final = await text()
             await previous?.value
-            self?.emitUtterance(final)
+            guard !Task.isCancelled, let self else { return }
+            var output = final
+            if options.enabled, settings.correction == options,
+               let choice = options.request(final, apple: apple, app: NSWorkspace.shared.frontmostApplication?.localizedName) {
+                if lastDeliveredPartial.isEmpty { onPartial?("Checking app name with \(options.label)…") }
+                let picked = await review(choice)
+                guard !Task.isCancelled else { return }
+                if settings.correction == options, picked == choice.candidate { output = choice.candidate }
+            }
+            self.emitUtterance(output)
         }
+        deliveries[id] = task
         deliveryTail = task
         Task { @MainActor [weak self] in
             await task.value
