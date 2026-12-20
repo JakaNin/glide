@@ -4,13 +4,15 @@ import GlideCore
 
 @MainActor
 final class VoiceDeliveryTests: XCTestCase {
-    private func listener(_ enabled: Bool, review: @escaping @MainActor (VoiceCorrection) async -> String?) throws -> SpeechListener {
+    private func listener(_ enabled: Bool, includeApp: Bool = false,
+                          review: @escaping @MainActor (VoiceCorrection) async -> String?) throws -> SpeechListener {
         let domain = "GlideVoiceTest." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
         XCTAssertFalse(settings.correction.enabled)
         settings.correction.enabled = enabled
+        settings.correction.includeApp = includeApp
         settings.correction.select("claude")
         settings.correction.aliases = "fig ma → Figma"
         XCTAssertEqual(AppSettings(defaults: defaults).correction.enabled, enabled)
@@ -27,11 +29,35 @@ final class VoiceDeliveryTests: XCTestCase {
                 await Task.yield()
                 return choice.candidate
             }
+            var states: [String?] = []
+            speech.onReviewChanged = { states.append($0) }
             speech.onUtterance = { output.append($0); done.fulfill() }
             speech.enqueueDelivery(apple: "Open Figma") { "Open fig ma" }
             speech.enqueueDelivery(apple: "Next") { "Next" }
             await fulfillment(of: [done], timeout: 2)
+            XCTAssertEqual(states, active ? ["Haiku", nil] : [])
             XCTAssertEqual(output, [active ? "Open Figma" : "Open fig ma", "Next"])
+        }
+    }
+
+    func testAppContextIsCapturedAtCommitOnlyWhenEnabled() async throws {
+        for include in [false, true] {
+            var app = "Finder"
+            var reads = 0
+            func frontApp() -> String { reads += 1; return app }
+            let checked = expectation(description: "reviewed")
+            let speech = try listener(true, includeApp: include) { choice in
+                XCTAssertEqual(choice.input.contains("Finder"), include)
+                XCTAssertFalse(choice.input.contains("Mail"))
+                checked.fulfill()
+                return choice.original
+            }
+            speech.enqueueDelivery(apple: "Open fig ma", app: frontApp()) {
+                app = "Mail"
+                return "Open fig ma"
+            }
+            await fulfillment(of: [checked], timeout: 2)
+            XCTAssertEqual(reads, include ? 1 : 0)
         }
     }
 
@@ -46,16 +72,18 @@ final class VoiceDeliveryTests: XCTestCase {
         await fulfillment(of: [done], timeout: 2)
     }
 
-    func testSpokenStopWithPunctuationBypassesAPendingReview() async throws {
+    func testSpokenStopCancelsLocallyBeforeSecondTranscription() async throws {
         let speech = try listener(true) { _ in XCTFail("Cancelled command reached review"); return nil }
-        let done = expectation(description: "stop")
-        speech.onUtterance = { text in
-            XCTAssertEqual(text, "Stop.")
-            done.fulfill()
-        }
+        var stops = 0
+        speech.onStopRequested = { stops += 1 }
+        speech.onUtterance = { _ in XCTFail("Stop must not become a new task") }
         speech.enqueueDelivery(apple: "Open fig ma") { "Open fig ma" }
-        speech.enqueueDelivery(apple: "Stop.") { "Stop." }
-        await fulfillment(of: [done], timeout: 2)
+        speech.enqueueDelivery(apple: "Stop.") {
+            XCTFail("Stop was transcribed again")
+            return "Open Mail"
+        }
+        XCTAssertEqual(stops, 1)
+        XCTAssertFalse(speech.hasPendingDelivery)
     }
 
     func testCancelDropsInFlightAndQueuedUtterances() async throws {
@@ -67,11 +95,22 @@ final class VoiceDeliveryTests: XCTestCase {
             finished.fulfill()
             return choice.candidate
         }
+        let panel = CommandPanelModel(modelID: "haiku")
+        speech.onReviewChanged = { panel.reviewLabel = $0 }
+        XCTAssertFalse(panel.canStop)
         speech.onUtterance = { _ in XCTFail("Stopped task was delivered") }
         speech.enqueueDelivery(apple: "Open fig ma") { "Open fig ma" }
         speech.enqueueDelivery(apple: "Next") { "Next" }
         await fulfillment(of: [started], timeout: 2)
+        XCTAssertEqual(panel.phase, .idle)
+        XCTAssertTrue(panel.canStop)
+        XCTAssertEqual(panel.surface, .working)
+        XCTAssertTrue(panel.headline.text.contains("Haiku"))
+        panel.isListening = true
+        XCTAssertEqual(panel.surface, .steering)
         speech.cancelPendingDeliveries()
+        XCTAssertFalse(panel.canStop)
+        XCTAssertEqual(panel.surface, .listening)
         wait?.resume()
         await fulfillment(of: [finished], timeout: 2)
         XCTAssertFalse(speech.hasPendingDelivery)

@@ -72,6 +72,11 @@ final class SpeechListener: SpeechListening {
 
     var onPartial: ((String) -> Void)?
     var onUtterance: ((String) -> Void)?
+    var onReviewChanged: ((String?) -> Void)?
+    var onStopRequested: (() -> Void)?
+    private(set) var reviewLabel: String? {
+        didSet { if oldValue != reviewLabel { onReviewChanged?(reviewLabel) } }
+    }
     var onLevel: ((Float) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -116,8 +121,10 @@ final class SpeechListener: SpeechListening {
     var hasPendingDelivery: Bool { !deliveries.isEmpty }
 
     func cancelPendingDeliveries() {
+        guard hasPendingDelivery else { return }
         for task in deliveries.values { task.cancel() }
         deliveries.removeAll()
+        reviewLabel = nil
         deliveryTail = nil
         onPartial?(isListening ? lastDeliveredPartial : "")
     }
@@ -422,15 +429,22 @@ final class SpeechListener: SpeechListening {
     }
 
     /// Works out an utterance's text (which may wait for the model) and sends it after every earlier one.
-    func enqueueDelivery(apple: String, _ text: @escaping @MainActor () async -> String) {
-        if hasPendingDelivery, settings.correction.enabled,
+    func enqueueDelivery(apple: String,
+                         app: @autoclosure () -> String? = NSWorkspace.shared.frontmostApplication?.localizedName,
+                         _ text: @escaping @MainActor () async -> String) {
+        if hasPendingDelivery, settings.correction.enabled || reviewLabel != nil,
            apple.range(of: #"^\s*(?:待って|止めて|やめて|中止して|ストップ|キャンセル|stop|cancel)[.。！!、\s]*$"#,
                            options: [.regularExpression, .caseInsensitive]) != nil {
+            // Consume the stop locally before a second recognizer can change it into a task.
             cancelPendingDeliveries()
+            onStopRequested?()
+            return
         }
         let previous = deliveryTail
         let id = UUID()
         let options = settings.correction
+        // Capture context before transcription or earlier deliveries can change the active app.
+        let frontApp = options.enabled && options.includeApp && !options.model.isEmpty ? app() : nil
         let endpoints = settings.providerBaseURLs
         let claudePath = settings.claudePath
         let task = Task { @MainActor [weak self] in
@@ -442,10 +456,12 @@ final class SpeechListener: SpeechListening {
             var output = final
             if options.enabled, settings.correction == options,
                settings.providerBaseURLs == endpoints, settings.claudePath == claudePath,
-               let choice = options.request(final, apple: apple, app: NSWorkspace.shared.frontmostApplication?.localizedName) {
-                if lastDeliveredPartial.isEmpty { onPartial?("Checking app name with \(options.label)…") }
+               let choice = options.request(final, apple: apple, app: frontApp) {
+                reviewLabel = options.label
                 let picked = await review(choice)
+                // Cancellation already cleared this review. Never clear a newer one.
                 guard !Task.isCancelled else { return }
+                reviewLabel = nil
                 if settings.correction == options, picked == choice.candidate { output = choice.candidate }
             }
             self.emitUtterance(output)

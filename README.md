@@ -215,7 +215,7 @@ When speech recognition keeps getting an app name wrong, enable **Settings → A
 2. Try `Open fig ma` in **Sample phrase**. Expand **Preview what will be sent** to inspect the prompt.
 3. Click **Test without opening**. The model can choose the original phrase or the suggested spelling. The test never runs a command.
 
-Glide checks only direct English and Japanese app launch requests with a matching pair. It leaves typed input alone. Review can delay the command and any speech queued behind it. If the review session times out after 12 seconds or returns an invalid choice, Glide uses the original transcript. Stop discards pending commands.
+Glide checks only direct English and Japanese app launch requests with a matching pair. It leaves typed input alone. Review can delay the command and any speech queued behind it. If the review session times out after 12 seconds or returns an invalid choice, Glide uses the original transcript. While the model checks an app name, use **Stop**, choose **Stop Task** from the menu or press Escape twice to discard pending commands. If the microphone is still listening, saying “stop” also cancels the pending review locally.
 
 ![App name settings with two example spelling pairs and both optional context switches off](docs/voice-app-names.png)
 

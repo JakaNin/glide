@@ -434,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func agentPhaseChanged(_ phase: AgentPhase) {
         activity.agentActive = phase.isBusy
-        statusItem?.setBusy(phase.isBusy)
+        statusItem?.setBusy(phase.isBusy || speech.reviewLabel != nil)
         overlay.setWorking(phase.isBusy && phase != .paused)
         switch phase {
         case .idle:
@@ -468,6 +468,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Voice
 
     private func wireSpeech() {
+        speech.onStopRequested = { [weak self] in self?.stopTask() }
+        speech.onReviewChanged = { [weak self] label in
+            guard let self else { return }
+            self.panel.setVoiceReview(label)
+            self.statusItem?.setBusy(self.agent.phase.isBusy || label != nil)
+        }
         speech.onPartial = { [weak self] text in
             self?.panel.setLiveTranscript(text.isEmpty ? nil : text)
         }
